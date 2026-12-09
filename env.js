@@ -8,9 +8,8 @@ window.__ENV = {
         { urls: "stun:stun.l.google.com:19302" },
         {
           urls: [
-            "turn:relay1.expressturn.com:3478?transport=udp",
-            "turn:relay1.expressturn.com:3478?transport=tcp",
-            "turns:relay1.expressturn.com:443?transport=tcp",
+            "turn:free.expressturn.com:3478?transport=udp",
+            "turn:free.expressturn.com:3478?transport=tcp",
           ],
           username: "000000002112183912",
           credential: "25v8gT8pkNLs/1+wvUUrawz3PXw=",
