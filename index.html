@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pokémon Métronome</title>
+  <meta name="description" content="Starter à l'aveugle à deux joueurs : l'un voit les vrais starters, l'autre ne reçoit que des indices, et peut-être des mensonges.">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="env.js"></script>
+</head>
+<body>
+  <div id="app" class="app"><p class="loading">Chargement…</p></div>
+  <noscript><p class="loading">Ce jeu a besoin de JavaScript.</p></noscript>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <footer class="footer">
+    <span id="stats">Réseau : 0 · Cache : 0 · Snapshot : 0</span>
+    <button id="btn-clear-cache" class="link" type="button">Vider le cache</button>
+    <span>Données : <a href="https://pokeapi.co" target="_blank" rel="noopener">PokéAPI</a></span>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

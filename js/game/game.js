@@ -1,0 +1,252 @@
+// =====================================================================
+// game.js — la partie, sous forme de machine d'états PURE (ni réseau,
+// ni DOM, ni API) : facile à tester et à faire évoluer.
+//
+// Déroulement :
+//   lobby → [drawing → examine → choose → reveal] × (2 × teamSize) → finished
+//
+// À chaque tour, un joueur est le « voyant » (viewer) : il voit les vrais
+// starters et, si le mensonge est activé, peut modifier UNE donnée. L'autre
+// est le « choisisseur » (chooser) : il ne voit que les indices et en choisit
+// un, qui rejoint son équipe. Les rôles alternent à chaque tour.
+//
+// Le joueur 0 est le maître de salle (hôte). `view(player)` produit ce que
+// chaque joueur a le droit de voir : le choisisseur ne reçoit jamais
+// l'identité des starters avant la révélation.
+// =====================================================================
+
+import { CLUE_RULES, GENERATIONS, RULE_MAP, buildClue, validateValue } from "./clues.js";
+import { pick, shuffle } from "../util.js";
+
+export class GameError extends Error {}
+
+export const DEFAULT_SETTINGS = {
+  clueRules: ["types"],                       // indices montrés au choisisseur
+  randomClue: false,                          // un seul indice tiré au sort par tour
+  lying: false,                               // mensonge autorisé ?
+  generations: GENERATIONS.map((g) => g.n),   // pool de Pokémon
+  teamSize: 6,
+  options: 3,                                 // starters proposés par tour
+};
+
+export function normalizeSettings(input = {}) {
+  const s = { ...DEFAULT_SETTINGS, ...input };
+  const rules = [...new Set(s.clueRules)].filter((id) => RULE_MAP[id]);
+  const gens = [...new Set(s.generations)].filter((n) => GENERATIONS.some((g) => g.n === n));
+  const clamp = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d);
+  return {
+    clueRules: CLUE_RULES.map((r) => r.id).filter((id) => rules.includes(id)).length
+      ? CLUE_RULES.map((r) => r.id).filter((id) => rules.includes(id))
+      : [...DEFAULT_SETTINGS.clueRules],
+    randomClue: !!s.randomClue,
+    lying: !!s.lying,
+    generations: gens.length ? gens.sort((a, b) => a - b) : [...DEFAULT_SETTINGS.generations],
+    teamSize: clamp(s.teamSize, 1, 6, 6),
+    options: clamp(s.options, 2, 6, 3),
+  };
+}
+
+/** Tire `count` numéros de Pokémon dans les générations choisies, hors `used`. */
+export function drawIds(settings, used, count, rng = Math.random, maxId = 1025) {
+  const pool = [];
+  for (const g of GENERATIONS) {
+    if (!settings.generations.includes(g.n)) continue;
+    for (let id = g.from; id <= Math.min(g.to, maxId); id++) if (!used.has(id)) pool.push(id);
+  }
+  return shuffle(pool, rng).slice(0, count);
+}
+
+/** Les données telles que les voit le choisisseur (avec le mensonge appliqué). */
+export function shownItems(option, lie, index) {
+  return option.items.map((it) =>
+    lie && lie.option === index && lie.key === it.key ? { ...it, value: lie.value, lied: true } : it,
+  );
+}
+
+export class Game {
+  constructor(settings = {}, rng = Math.random) {
+    this.rng = rng;
+    this.settings = normalizeSettings(settings);
+    this.players = [{ name: "Maître de salle", team: [] }, null];
+    this.connected = [true, false];
+    this.reset();
+  }
+
+  /** Retour au salon (garde les joueurs et les réglages). */
+  reset() {
+    this.phase = "lobby";
+    this.round = 0;
+    this.starter = null;
+    this.used = new Set();
+    this.current = null;
+    this.needsDraw = false;
+    this.drawError = null;
+    this.ready = [false, false];
+    for (const p of this.players) if (p) p.team = [];
+  }
+
+  get totalRounds() { return this.settings.teamSize * 2; }
+  get viewer() { return this.starter === null ? null : (this.starter + this.round) % 2; }
+  get chooser() { return this.viewer === null ? null : 1 - this.viewer; }
+
+  // --- joueurs ------------------------------------------------------
+  setHostName(name) {
+    this.players[0].name = cleanName(name, "Maître de salle");
+  }
+  joinGuest(name) {
+    if (!this.players[1]) this.players[1] = { name: cleanName(name, "Invité"), team: [] };
+    else if (this.phase === "lobby") this.players[1].name = cleanName(name, "Invité");
+    this.connected[1] = true;
+  }
+  setConnected(player, value) {
+    this.connected[player] = value;
+    if (!value && player === 1 && this.phase === "lobby") this.players[1] = null;
+  }
+
+  // --- actions --------------------------------------------------------
+  /** Applique l'action d'un joueur ; lève GameError si elle est invalide. */
+  apply(player, a) {
+    const need = (cond, msg = "Action impossible maintenant.") => {
+      if (!cond) throw new GameError(msg);
+    };
+    const isHost = player === 0;
+
+    switch (a?.type) {
+      case "settings":
+        need(isHost && this.phase === "lobby", "Seul le maître de salle peut changer les règles, avant le début.");
+        this.settings = normalizeSettings({ ...this.settings, ...a.settings });
+        return;
+
+      case "start":
+        need(isHost && this.phase === "lobby", "Seul le maître de salle peut lancer la partie.");
+        need(this.players[1] && this.connected[1], "Il faut un deuxième joueur.");
+        this.starter = Math.floor(this.rng() * 2); // le premier « voyant » est tiré au sort
+        this.round = 0;
+        this.phase = "drawing";
+        this.needsDraw = true;
+        return;
+
+      case "retryDraw":
+        need(isHost && this.phase === "drawing" && !this.needsDraw);
+        this.drawError = null;
+        this.needsDraw = true;
+        return;
+
+      case "lie": {
+        need(this.phase === "examine" && player === this.viewer);
+        need(this.settings.lying, "Le mensonge n'est pas autorisé dans cette salle.");
+        if (a.clear) { this.current.lie = null; return; }
+        const option = this.current.options[a.option];
+        need(option, "Starter inconnu.");
+        const item = option.items.find((it) => it.key === a.key);
+        need(item, "Donnée inconnue.");
+        let value;
+        try { value = validateValue(item, a.value); } catch (e) { throw new GameError(e.message); }
+        need(value !== item.value, "C'est la vraie valeur : ce n'est pas un mensonge.");
+        this.current.lie = { option: a.option, key: a.key, value };
+        return;
+      }
+
+      case "examineDone":
+        need(this.phase === "examine" && player === this.viewer);
+        this.phase = "choose";
+        return;
+
+      case "pick": {
+        need(this.phase === "choose" && player === this.chooser, "Ce n'est pas à toi de choisir.");
+        const option = this.current.options[a.index];
+        need(option, "Starter inconnu.");
+        this.current.picked = a.index;
+        this.players[player].team.push(option.pokemon);
+        this.used.add(option.pokemon.id);
+        this.phase = "reveal";
+        this.ready = [false, false];
+        return;
+      }
+
+      case "ready":
+        need(this.phase === "reveal");
+        this.ready[player] = true;
+        if (this.ready[0] && this.ready[1]) {
+          this.round++;
+          this.current = null;
+          this.ready = [false, false];
+          if (this.round >= this.totalRounds) this.phase = "finished";
+          else { this.phase = "drawing"; this.needsDraw = true; }
+        }
+        return;
+
+      case "restart":
+        need(isHost && this.phase === "finished", "Seul le maître de salle peut relancer, une fois la partie finie.");
+        this.reset();
+        return;
+
+      default:
+        throw new GameError("Action inconnue.");
+    }
+  }
+
+  /** Démarre un tour avec les Pokémon tirés (appelé par la salle après le tirage). */
+  startRound(pokemons) {
+    if (!this.needsDraw) throw new GameError("Pas de tirage attendu.");
+    let rules = this.settings.clueRules.filter((id) => pokemons.every((p) => RULE_MAP[id].items(p).length));
+    if (!rules.length) rules = ["dex"];
+    if (this.settings.randomClue) rules = [pick(rules, this.rng)];
+    this.current = {
+      rules,
+      options: pokemons.map((pokemon) => ({ pokemon, items: buildClue(rules, pokemon) })),
+      lie: null,
+      picked: null,
+    };
+    this.phase = "examine";
+    this.needsDraw = false;
+    this.drawError = null;
+  }
+
+  // --- ce que voit chaque joueur --------------------------------------
+  view(player) {
+    const v = {
+      me: player,
+      phase: this.phase,
+      settings: this.settings,
+      round: this.round,
+      totalRounds: this.totalRounds,
+      starter: this.starter,
+      viewer: this.viewer,
+      chooser: this.chooser,
+      players: this.players.map((p) => p && { name: p.name, team: p.team }),
+      connected: [...this.connected],
+      needsDraw: this.needsDraw,
+      drawError: this.drawError,
+      ready: [...this.ready],
+      rules: null,
+      options: null,
+      lie: null,
+      picked: null,
+    };
+
+    if (this.current && ["examine", "choose", "reveal"].includes(this.phase)) {
+      const iAmViewer = player === this.viewer;
+      const full = iAmViewer || this.phase === "reveal"; // le choisisseur n'apprend rien avant la révélation
+      v.rules = this.current.rules;
+      v.lie = full ? this.current.lie : null;
+      v.picked = this.phase === "reveal" ? this.current.picked : null;
+      if (!(this.phase === "examine" && !iAmViewer)) {
+        v.options = this.current.options.map((o, i) => {
+          const items = shownItems(o, this.current.lie, i);
+          if (!full) {
+            // le choisisseur ne doit pas pouvoir deviner qu'une donnée a été modifiée
+            return { items: items.map(({ lied, ...rest }) => rest) };
+          }
+          return { items, pokemon: o.pokemon, realItems: o.items };
+        });
+      }
+    }
+    return v;
+  }
+}
+
+function cleanName(name, fallback) {
+  const n = String(name ?? "").trim().slice(0, 24);
+  return n || fallback;
+}

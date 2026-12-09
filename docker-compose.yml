@@ -1,0 +1,27 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8080:80"           # http://localhost:8080
+    environment:
+      # Optionnel : serveur de signalisation PeerJS auto-hébergé (voir README).
+      # Mets l'adresse que les NAVIGATEURS des joueurs peuvent atteindre
+      # (ex. l'IP de ta machine sur le réseau local).
+      PEER_HOST: ${PEER_HOST:-}
+      PEER_PORT: ${PEER_PORT:-9000}
+      PEER_SCRIPT_URL: ${PEER_SCRIPT_URL:-}
+    volumes:
+      - pokeapi-cache:/var/cache/nginx/pokeapi   # le cache survit aux redémarrages
+    restart: unless-stopped
+
+  # Serveur de signalisation PeerJS local, pour jouer sans dépendre du serveur
+  # public. Démarré seulement avec :  docker compose --profile lan up
+  peerjs:
+    image: peerjs/peerjs-server
+    profiles: ["lan"]
+    ports:
+      - "9000:9000"
+    restart: unless-stopped
+
+volumes:
+  pokeapi-cache:

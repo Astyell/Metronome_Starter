@@ -1,0 +1,13 @@
+{
+  "name": "pokemon-metronome",
+  "version": "0.1.0",
+  "description": "Starter à l'aveugle à deux joueurs (HTML/CSS/JS, PokéAPI avec cache, salles P2P)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/*.test.js",
+    "fetch-data": "node scripts/fetch-data.mjs"
+  }
+}
