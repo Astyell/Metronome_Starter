@@ -18,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CONFIG } from "../js/config.js";
 import { createClient } from "../js/data/pokeapi.js";
-import { normalizePokemon } from "../js/data/normalize.js";
+import { createNameResolver, fetchPokemon } from "../js/data/fetch-pokemon.js";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -38,6 +38,7 @@ const client = createClient({
 });
 
 const exists = (path) => access(path).then(() => true, () => false);
+const getName = createNameResolver(client); // noms FR des talents/attaques : une requête par nom, pas par Pokémon
 
 console.log(`Snapshot PokéAPI → ${out} (Pokémon 1 à ${limit})`);
 
@@ -53,12 +54,9 @@ await Promise.all(
       if (!force && (await exists(file))) {
         skipped++;
       } else {
-        const [raw, species] = await Promise.all([
-          client.get(`/pokemon/${id}`),
-          client.get(`/pokemon-species/${id}`).catch(() => null), // nom FR / couleur : « plus »
-        ]);
+        const pokemon = await fetchPokemon(client, id, getName);
         await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, JSON.stringify(normalizePokemon(raw, species)));
+        await writeFile(file, JSON.stringify(pokemon));
       }
     } catch (e) {
       failed.push(id);

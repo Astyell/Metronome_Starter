@@ -16,7 +16,7 @@ export const CONFIG = {
 
   // --- Cache navigateur (IndexedDB) ----------------------------------
   cacheName: "metronome-starter-cache",
-  cacheVersion: 1,                       // incrémente pour invalider tout le cache
+  cacheVersion: 2,                       // incrémente pour invalider tout le cache (format des fiches v2)
   cacheTtlMs: 30 * 24 * 60 * 60 * 1000,  // 30 jours
 
   // --- Politesse envers l'API ---------------------------------------

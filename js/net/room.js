@@ -14,6 +14,9 @@
 import { CONFIG } from "../config.js";
 import { Game, GameError, drawIds } from "../game/game.js";
 
+// Règles dont les données sont préparées par l'hôte via `prepare`.
+const PREPARED_RULES = new Set(["crop"]);
+
 export class HostRoom {
   constructor({
     repo,
@@ -22,6 +25,7 @@ export class HostRoom {
     settings,
     rng = Math.random,
     maxId = CONFIG.maxPokemonId,
+    prepare = null,
     onUpdate = () => {},
     onNotice = () => {},
   }) {
@@ -31,7 +35,8 @@ export class HostRoom {
     this.maxId = maxId;
     this.onUpdate = onUpdate;
     this.onNotice = onNotice;
-    this.game = new Game(settings, rng);
+    this.game = new Game(settings, rng, maxId);
+    this.prepare = prepare;
     this.game.setHostName(hostName);
     this.conn = null;
     this.queue = Promise.resolve();
@@ -117,7 +122,7 @@ export class HostRoom {
     const g = this.game;
     try {
       const picks = [];
-      const skip = new Set(g.used);
+      const skip = new Set(g.excludedIds());
       for (let attempt = 0; picks.length < g.settings.options && attempt < 6; attempt++) {
         const ids = drawIds(g.settings, skip, g.settings.options - picks.length, this.rng, this.maxId);
         if (!ids.length) throw new Error("Plus assez de Pokémon dans les générations choisies.");
@@ -126,7 +131,14 @@ export class HostRoom {
         for (const r of results) if (r.status === "fulfilled") picks.push(r.value);
       }
       if (picks.length < g.settings.options) throw new Error("Impossible de charger les Pokémon (PokéAPI injoignable ?).");
-      g.startRound(picks);
+      // Préparation facultative faite par l'hôte (ex. extrait de sprite, qui
+      // exige un navigateur). Seulement si une règle en a besoin ; un échec
+      // retire simplement l'indice pour ce Pokémon.
+      const needsExtras = this.prepare && g.settings.clueRules.some((id) => PREPARED_RULES.has(id));
+      const extras = needsExtras
+        ? await Promise.all(picks.map((p) => Promise.resolve(this.prepare(p, this.rng, g.settings)).catch(() => ({}))))
+        : [];
+      g.startRound(picks, extras);
     } catch (e) {
       g.needsDraw = false;
       g.drawError = e.message;

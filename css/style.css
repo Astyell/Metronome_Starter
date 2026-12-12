@@ -155,3 +155,10 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .footer a { color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* --- v2 : nouveaux types d'indices --- */
+.clues .v .pick { max-width: 100%; padding: 4px 6px; font: inherit; font-weight: 600; }
+.clues .crop { display: block; margin-left: auto; width: 96px; height: 96px; border-radius: 8px; image-rendering: auto; }
+.clues .play { white-space: nowrap; }
+.clues .v s .play, .clues .v s .crop { opacity: .5; }
+.opt input:disabled + b { opacity: .55; }
