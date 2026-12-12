@@ -36,7 +36,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data
-          key: pokeapi-snapshot-v2-${{ hashFiles('js/data/normalize.js', 'js/data/fetch-pokemon.js', 'scripts/fetch-data.mjs') }}
+          key: pokeapi-snapshot-v1-${{ hashFiles('js/data/normalize.js', 'scripts/fetch-data.mjs') }}
 
       # Snapshot embarqué dans le site : les joueurs ne contactent pas la
       # PokéAPI. Si ça échoue, le site fonctionne quand même (API + cache navigateur).

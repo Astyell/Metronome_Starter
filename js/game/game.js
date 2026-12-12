@@ -23,8 +23,6 @@ export class GameError extends Error {}
 export const DEFAULT_SETTINGS = {
   clueRules: ["types"],                       // indices montrés au choisisseur
   randomClue: false,                          // un seul indice tiré au sort par tour
-  noRepeatClue: false,                        // en mode aléatoire : ne pas retomber sur la même règle avant d'avoir fait le tour
-  noRepeatPokemon: false,                     // ne jamais proposer deux fois le même Pokémon
   lying: false,                               // mensonge autorisé ?
   generations: GENERATIONS.map((g) => g.n),   // pool de Pokémon
   teamSize: 6,
@@ -41,8 +39,6 @@ export function normalizeSettings(input = {}) {
       ? CLUE_RULES.map((r) => r.id).filter((id) => rules.includes(id))
       : [...DEFAULT_SETTINGS.clueRules],
     randomClue: !!s.randomClue,
-    noRepeatClue: !!s.noRepeatClue,
-    noRepeatPokemon: !!s.noRepeatPokemon,
     lying: !!s.lying,
     generations: gens.length ? gens.sort((a, b) => a - b) : [...DEFAULT_SETTINGS.generations],
     teamSize: clamp(s.teamSize, 1, 6, 6),
@@ -60,12 +56,6 @@ export function drawIds(settings, used, count, rng = Math.random, maxId = 1025) 
   return shuffle(pool, rng).slice(0, count);
 }
 
-/** Nombre de Pokémon distincts disponibles dans les générations choisies. */
-export function poolSize(settings, maxId = 1025) {
-  return GENERATIONS.filter((g) => settings.generations.includes(g.n))
-    .reduce((n, g) => n + Math.max(0, Math.min(g.to, maxId) - g.from + 1), 0);
-}
-
 /** Les données telles que les voit le choisisseur (avec le mensonge appliqué). */
 export function shownItems(option, lie, index) {
   return option.items.map((it) =>
@@ -74,9 +64,8 @@ export function shownItems(option, lie, index) {
 }
 
 export class Game {
-  constructor(settings = {}, rng = Math.random, maxId = 1025) {
+  constructor(settings = {}, rng = Math.random) {
     this.rng = rng;
-    this.maxId = maxId;
     this.settings = normalizeSettings(settings);
     this.players = [{ name: "Maître de salle", team: [] }, null];
     this.connected = [true, false];
@@ -88,9 +77,7 @@ export class Game {
     this.phase = "lobby";
     this.round = 0;
     this.starter = null;
-    this.used = new Set();        // Pokémon choisis
-    this.seen = new Set();        // Pokémon proposés (option « jamais deux fois le même »)
-    this.usedRules = new Set();   // règles déjà tirées (option « pas deux fois la même règle »)
+    this.used = new Set();
     this.current = null;
     this.needsDraw = false;
     this.drawError = null;
@@ -99,8 +86,6 @@ export class Game {
   }
 
   get totalRounds() { return this.settings.teamSize * 2; }
-  /** Numéros à ne pas retirer. */
-  excludedIds() { return this.settings.noRepeatPokemon ? new Set([...this.seen, ...this.used]) : new Set(this.used); }
   get viewer() { return this.starter === null ? null : (this.starter + this.round) % 2; }
   get chooser() { return this.viewer === null ? null : 1 - this.viewer; }
 
@@ -135,11 +120,6 @@ export class Game {
       case "start":
         need(isHost && this.phase === "lobby", "Seul le maître de salle peut lancer la partie.");
         need(this.players[1] && this.connected[1], "Il faut un deuxième joueur.");
-        if (this.settings.noRepeatPokemon) {
-          const needed = this.totalRounds * this.settings.options;
-          const pool = poolSize(this.settings, this.maxId);
-          need(pool >= needed, `Pas assez de Pokémon pour ne jamais en revoir un : ${needed} nécessaires, ${pool} dans les générations choisies.`);
-        }
         this.starter = Math.floor(this.rng() * 2); // le premier « voyant » est tiré au sort
         this.round = 0;
         this.phase = "drawing";
@@ -164,19 +144,6 @@ export class Game {
         try { value = validateValue(item, a.value); } catch (e) { throw new GameError(e.message); }
         need(value !== item.value, "C'est la vraie valeur : ce n'est pas un mensonge.");
         this.current.lie = { option: a.option, key: a.key, value };
-        return;
-      }
-
-      case "clueChoice": {
-        // Le voyant choisit QUELLE vraie valeur montrer (ex. quel talent) : ce n'est pas un mensonge.
-        need(this.phase === "examine" && player === this.viewer);
-        const option = this.current.options[a.option];
-        need(option, "Starter inconnu.");
-        const item = option.items.find((it) => it.key === a.key);
-        need(item?.alternatives, "Cette donnée n'a pas de choix possible.");
-        need(item.alternatives.includes(a.value), "Valeur non autorisée.");
-        item.value = a.value;
-        if (this.current.lie?.option === a.option && this.current.lie.key === a.key) this.current.lie = null;
         return;
       }
 
@@ -220,23 +187,14 @@ export class Game {
   }
 
   /** Démarre un tour avec les Pokémon tirés (appelé par la salle après le tirage). */
-  startRound(pokemons, extras = []) {
+  startRound(pokemons) {
     if (!this.needsDraw) throw new GameError("Pas de tirage attendu.");
-    let rules = this.settings.clueRules.filter((id) => pokemons.every((p, i) => RULE_MAP[id].items(p, extras[i] ?? {}).length));
+    let rules = this.settings.clueRules.filter((id) => pokemons.every((p) => RULE_MAP[id].items(p).length));
     if (!rules.length) rules = ["dex"];
-    if (this.settings.randomClue) {
-      let candidates = rules;
-      if (this.settings.noRepeatClue) {
-        candidates = rules.filter((id) => !this.usedRules.has(id));
-        if (!candidates.length) { this.usedRules.clear(); candidates = rules; } // tour complet : on recommence
-      }
-      rules = [pick(candidates, this.rng)];
-      this.usedRules.add(rules[0]);
-    }
-    pokemons.forEach((p) => this.seen.add(p.id));
+    if (this.settings.randomClue) rules = [pick(rules, this.rng)];
     this.current = {
       rules,
-      options: pokemons.map((pokemon, i) => ({ pokemon, items: buildClue(rules, pokemon, extras[i] ?? {}) })),
+      options: pokemons.map((pokemon) => ({ pokemon, items: buildClue(rules, pokemon) })),
       lie: null,
       picked: null,
     };
@@ -278,7 +236,7 @@ export class Game {
           const items = shownItems(o, this.current.lie, i);
           if (!full) {
             // le choisisseur ne doit pas pouvoir deviner qu'une donnée a été modifiée
-            return { items: items.map(({ lied, alternatives, ...rest }) => rest) };
+            return { items: items.map(({ lied, ...rest }) => rest) };
           }
           return { items, pokemon: o.pokemon, realItems: o.items };
         });

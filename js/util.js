@@ -45,6 +45,3 @@ export const esc = (value) =>
 const SPRITES = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon";
 export const spriteUrl = (id) => `${SPRITES}/${id}.png`;
 export const artworkUrl = (id) => `${SPRITES}/other/official-artwork/${id}.png`;
-// Cris au format .ogg, hébergés par le projet PokéAPI.
-export const cryUrl = (id) =>
-  `https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/${id}.ogg`;

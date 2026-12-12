@@ -12,8 +12,6 @@ import { CLUE_RULES, GENERATIONS, RULE_MAP, formatItem } from "./game/clues.js";
 import { GuestSession, HostRoom } from "./net/room.js";
 import { TRANSPORTS, getTransport } from "./net/index.js";
 import { esc, normalizeCode, prettyName } from "./util.js";
-import { showdownBoth, showdownTeam } from "./game/export.js";
-import { prepareExtras } from "./ui/crop.js";
 
 // ---------- couche données ----------
 const cache = createCache({ name: CONFIG.cacheName, version: CONFIG.cacheVersion, ttlMs: CONFIG.cacheTtlMs });
@@ -197,10 +195,9 @@ function settingsHtml(s, editable) {
     return `
       <h2>Règles de la salle</h2>
       <div class="recap">
-        <span>Indices : <b>${esc(rules)}</b>${s.randomClue ? " (un seul tiré au hasard à chaque tour" + (s.noRepeatClue ? ", sans répétition)" : ")") : ""}</span>
+        <span>Indices : <b>${esc(rules)}</b>${s.randomClue ? " (un seul tiré au hasard à chaque tour)" : ""}</span>
         <span>Mensonge : <b>${s.lying ? "autorisé" : "interdit"}</b></span>
         <span>Générations : <b>${esc(gens)}</b></span>
-        <span>Mêmes Pokémon revus : <b>${s.noRepeatPokemon ? "jamais" : "possible"}</b></span>
       </div>`;
   }
   const ruleOpts = CLUE_RULES.map(
@@ -219,8 +216,6 @@ function settingsHtml(s, editable) {
         <div class="opts" style="margin-top:8px">
           <label class="opt"><input type="checkbox" data-set="random" ${s.randomClue ? "checked" : ""}>
             <b>Un seul indice tiré au hasard</b><span></span><small>À chaque tour, un indice est tiré parmi ceux cochés ci-dessus.</small></label>
-          <label class="opt"><input type="checkbox" data-set="noRepeatClue" ${s.noRepeatClue ? "checked" : ""} ${s.randomClue ? "" : "disabled"}>
-            <b>Ne pas retomber sur la même règle</b><span></span><small>En mode aléatoire : toutes les règles cochées passent avant qu'une revienne.</small></label>
         </div>
       </div>
       <div>
@@ -233,10 +228,6 @@ function settingsHtml(s, editable) {
       <div>
         <h3>Générations de Pokémon</h3>
         <div class="gens">${gens}</div>
-        <div class="opts" style="margin-top:8px">
-          <label class="opt"><input type="checkbox" data-set="noRepeatPokemon" ${s.noRepeatPokemon ? "checked" : ""}>
-            <b>Ne jamais proposer deux fois le même Pokémon</b><span></span><small>Les 36 starters de la partie sont tous différents (il faut assez de générations cochées).</small></label>
-        </div>
       </div>
     </div>`;
 }
@@ -246,8 +237,6 @@ function readSettings() {
   return {
     clueRules: checked('[data-set="rule"]').map((e) => e.value),
     randomClue: checked('[data-set="random"]').length > 0,
-    noRepeatClue: checked('[data-set="noRepeatClue"]').length > 0,
-    noRepeatPokemon: checked('[data-set="noRepeatPokemon"]').length > 0,
     lying: checked('[data-set="lying"]').length > 0,
     generations: checked('[data-set="gen"]').map((e) => Number(e.value)),
   };
@@ -270,7 +259,6 @@ function gameHtml(v) {
   const recap = `<div class="recap">
       <span>Indices : <b>${esc(s.clueRules.map((id) => RULE_MAP[id].name).join(", "))}</b>${s.randomClue ? " (1 au hasard)" : ""}</span>
       <span>Mensonge : <b>${s.lying ? "autorisé" : "interdit"}</b></span>
-      ${s.noRepeatPokemon ? "<span>Pas de Pokémon en double</span>" : ""}
     </div>`;
 
   const status =
@@ -314,8 +302,7 @@ function panelHtml(v) {
       if (v.viewer === me) {
         return `<div class="panel">
           <p class="intro">Tu vois les <b>${v.options.length} starters</b> proposés à <b>${esc(playerName(v, other))}</b>. Il ne verra que : <b>${esc(rulesText)}</b>.
-          ${v.settings.lying ? " Le mensonge est autorisé : tu peux modifier <b>une seule donnée</b> (bouton « Modifier »)." : ""}
-          ${v.rules.includes("ability") ? " Pour le talent, <b>tu choisis lequel montrer</b> parmi les vrais talents (ce n'est pas un mensonge)." : ""}</p>
+          ${v.settings.lying ? " Le mensonge est autorisé : tu peux modifier <b>une seule donnée</b> (bouton « Modifier »)." : ""}</p>
           ${cardsHtml(v, "edit")}
           <div class="actions"><button class="btn primary" data-act="examine-done">Envoyer les indices à ${esc(playerName(v, other))}</button></div>
         </div>`;
@@ -343,10 +330,7 @@ function panelHtml(v) {
       if (lie) {
         const real = v.options[lie.option].realItems.find((r) => r.key === lie.key);
         const shown = v.options[lie.option].items.find((r) => r.key === lie.key);
-        const what = shown.kind === "audio"
-          ? `le cri joué n'était pas celui du starter ${LETTERS[lie.option]} (les deux cris sont réécoutables ci-dessous)`
-          : `${esc(real.label)} annoncé ${esc(formatItem(shown))} au lieu de ${esc(formatItem(real))}`;
-        note = `<p class="lie-note"><b>${esc(playerName(v, v.viewer))} a menti</b> sur le starter ${LETTERS[lie.option]} : ${what}.</p>`;
+        note = `<p class="lie-note"><b>${esc(playerName(v, v.viewer))} a menti</b> sur le starter ${LETTERS[lie.option]} : ${esc(real.label)} annoncé ${esc(formatItem(shown))} au lieu de ${esc(formatItem(real))}.</p>`;
       } else if (v.settings.lying) {
         note = `<p class="lie-note">${esc(playerName(v, v.viewer))} n'a pas menti ce tour-ci.</p>`;
       }
@@ -365,9 +349,9 @@ function panelHtml(v) {
     case "finished":
       return `<div class="panel center">
         <h2>Les équipes sont prêtes !</h2>
-        <p class="hint">Exporte ton équipe au format Pokémon Showdown (noms d'espèces seulement : à compléter avec attaques et objets).</p>
+        <p class="hint">Copie ton équipe pour la reprendre sur la plateforme de combat.</p>
         <div class="actions">
-          <button class="btn primary" data-act="copy-team">Copier mon équipe (Showdown)</button>
+          <button class="btn primary" data-act="copy-team">Copier mon équipe</button>
           <button class="btn" data-act="copy-both">Copier les deux équipes</button>
           ${me === 0 ? `<button class="btn" data-act="restart">Nouvelle partie</button>` : `<span class="hint">${esc(playerName(v, 0))} peut relancer une partie.</span>`}
         </div>
@@ -396,24 +380,13 @@ function cardHtml(v, i, mode) {
     .map((it) => {
       const real = o.realItems?.find((r) => r.key === it.key);
       const lied = !!(it.lied && real);
+      let value = esc(formatItem(it));
+      if (lied) value = `<s>${esc(formatItem(real))}</s><b class="fake">${value}</b>`;
+      if (lied && mode === "reveal") value += ` <span class="tag lie">menti</span>`;
+
       const isEditing = ui.editing && ui.editing.opt === i && ui.editing.key === it.key;
-      const canLie = editable && it.lieable !== false;
-      const canPick = mode === "edit" && !!it.alternatives?.length && !lied;
-
-      let value;
-      if (canPick) {
-        value = `<select class="pick" data-pick data-opt="${i}" data-key="${esc(it.key)}" aria-label="${esc(it.label)}">${it.alternatives
-          .map((a) => `<option value="${esc(a)}" ${a === it.value ? "selected" : ""}>${esc(a)}</option>`)
-          .join("")}</select>`;
-      } else if (lied) {
-        value = `<s>${valueHtml(real)}</s><b class="fake">${valueHtml(it)}</b>`;
-        if (mode === "reveal") value += ` <span class="tag lie">menti</span>`;
-      } else {
-        value = valueHtml(it);
-      }
-
       let ctl = "";
-      if (canLie && !isEditing) {
+      if (editable && !isEditing) {
         ctl = `<button class="mini" data-act="lie-edit" data-opt="${i}" data-key="${esc(it.key)}">Modifier</button>`;
         if (lied) ctl += `<button class="mini" data-act="lie-clear" title="Annuler le mensonge">↩</button>`;
       }
@@ -427,20 +400,9 @@ function cardHtml(v, i, mode) {
   return `<div class="${cls}"><span class="badge">${LETTERS[i]}</span>${head}<ul class="clues">${rows}</ul>${pick}</div>`;
 }
 
-// Affichage d'une donnée selon son type : texte, bouton « écouter » ou image.
-function valueHtml(it) {
-  if (it.kind === "audio") return `<button class="mini play" data-act="play" data-src="${esc(it.value)}">🔊 Écouter</button>`;
-  if (it.kind === "image") return `<img class="crop" src="${esc(it.value)}" alt="Extrait du sprite">`;
-  return esc(formatItem(it));
-}
-
 function editorHtml(item, real) {
   let input;
-  if (item.kind === "text") {
-    input = `<input id="lie-input" type="text" maxlength="40" placeholder="Texte annoncé à la place de « ${esc(real.value)} »">`;
-  } else if (item.kind === "audio") {
-    input = `<input id="lie-input" type="number" min="1" max="${item.max ?? 1025}" step="1" placeholder="N° du Pokémon dont le cri sera joué">`;
-  } else if (item.kind === "choice") {
+  if (item.kind === "choice") {
     const current = item.value !== real.value ? item.value : item.choices.find((c) => c.value !== real.value)?.value;
     input = `<select id="lie-input">${item.choices
       .map(
@@ -479,7 +441,6 @@ async function createRoom() {
   try {
     const room = new HostRoom({
       repo,
-      prepare: prepareExtras,
       transport: getTransport(ui.form.transport),
       hostName: name,
       settings: {},
@@ -544,16 +505,8 @@ function leave() {
   render();
 }
 
-// Un seul son à la fois ; le navigateur peut refuser (format .ogg sur Safari, hors ligne…).
-let currentAudio = null;
-function playCry(src) {
-  try {
-    currentAudio?.pause();
-    currentAudio = new Audio(src);
-    currentAudio.play().catch(() => toast("Impossible de jouer ce cri (réseau ou format non pris en charge par ce navigateur)."));
-  } catch {
-    toast("Impossible de jouer ce cri.");
-  }
+function teamText(v, i) {
+  return (v.players[i]?.team ?? []).map((p) => prettyName(p.name)).join("\n");
 }
 
 app.addEventListener("click", async (e) => {
@@ -595,15 +548,14 @@ app.addEventListener("click", async (e) => {
       return send({ type: "lie", option: opt, key, value });
     }
 
-    case "copy-team": return copy(showdownTeam(v.players[v.me]?.team ?? []), "Équipe copiée (format Showdown).");
-    case "copy-both": return copy(showdownBoth(v.players), "Équipes copiées (format Showdown).");
-    case "play": return playCry(el.dataset.src);
+    case "copy-team": return copy(teamText(v, v.me), "Équipe copiée.");
+    case "copy-both":
+      return copy(`${playerName(v, 0)}\n${teamText(v, 0)}\n\n${playerName(v, 1)}\n${teamText(v, 1)}`, "Équipes copiées.");
   }
 });
 
 app.addEventListener("change", (e) => {
   if (e.target.matches('[data-set]') && ui.view?.me === 0) send({ type: "settings", settings: readSettings() });
-  if (e.target.matches("[data-pick]")) send({ type: "clueChoice", option: Number(e.target.dataset.opt), key: e.target.dataset.key, value: e.target.value });
   if (e.target.name === "transport") ui.form.transport = e.target.value;
 });
 

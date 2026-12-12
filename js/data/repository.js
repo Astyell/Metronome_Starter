@@ -7,8 +7,7 @@
 // Le jeu ne parle jamais directement à l'API.
 // =====================================================================
 
-import { fetchPokemon } from "./fetch-pokemon.js";
-import { frName } from "./normalize.js";
+import { normalizePokemon } from "./normalize.js";
 
 export function createRepository({
   client,
@@ -52,7 +51,7 @@ export function createRepository({
         stats.cacheHits++;
         return cached;
       }
-      const snap = snapshotFile ? await fromSnapshot(snapshotFile) : null;
+      const snap = await fromSnapshot(snapshotFile);
       if (snap) {
         stats.snapshotHits++;
         return snap; // déjà local : inutile de le dupliquer dans le cache
@@ -67,16 +66,16 @@ export function createRepository({
 
   // --- API publique -------------------------------------------------
 
-  // Nom français d'un talent ou d'une attaque, mis en cache (ex. "Charge").
-  // Ne rejette jamais : null si inconnu.
-  const getName = (kind, slug) =>
-    resolve(`name:${kind}:${slug}`, null, async () => frName(await client.get(`/${kind}/${slug}`))).catch(
-      () => null,
-    );
-
-  /** Fiche complète d'un Pokémon (pokémon + espèce + noms FR des talents/attaques). */
+  /** Fiche complète d'un Pokémon (fusion /pokemon + /pokemon-species). */
   const getPokemon = (id) =>
-    resolve(`pokemon:${id}`, `pokemon/${id}.json`, () => fetchPokemon(client, id, getName));
+    resolve(`pokemon:${id}`, `pokemon/${id}.json`, async () => {
+      const [raw, species] = await Promise.all([
+        client.get(`/pokemon/${id}`),
+        // Les noms FR/couleur sont un « plus » : on tolère l'échec de cet appel.
+        client.get(`/pokemon-species/${id}`).catch(() => null),
+      ]);
+      return normalizePokemon(raw, species);
+    });
 
   return { stats, getPokemon };
 }

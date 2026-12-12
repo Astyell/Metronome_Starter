@@ -25,4 +25,4 @@ createServer(async (req, res) => {
   } catch (e) {
     res.writeHead(e.code === 403 ? 403 : 404).end("Not found");
   }
-}).listen(port, () => console.log(`Showdown Lite → http://localhost:${port}`));
+}).listen(port, () => console.log(`Metronome Starter → http://localhost:${port}`));
