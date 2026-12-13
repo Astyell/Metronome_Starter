@@ -9,9 +9,11 @@
 // =====================================================================
 
 const OUT = 128;      // taille de l'extrait envoyé (px)
-const PROBE = 64;     // résolution de l'analyse de transparence
+const PROBE = 96;     // résolution de l'analyse de transparence
 const ATTEMPTS = 60;
-const MIN_COVER = 0.55;
+const MIN_COVER = 0.6;
+// Part de la largeur de l'illustration montrée : plus c'est petit, plus c'est zoomé.
+const ZOOM_MIN = 0.12, ZOOM_MAX = 0.2;
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -43,7 +45,7 @@ export async function makeCrop(url, rng = Math.random) {
 
     let best = null;
     for (let k = 0; k < ATTEMPTS; k++) {
-      const s = Math.round(PROBE * (0.28 + rng() * 0.12));
+      const s = Math.round(PROBE * (ZOOM_MIN + rng() * (ZOOM_MAX - ZOOM_MIN)));
       const x = Math.floor(rng() * (PROBE - s + 1));
       const y = Math.floor(rng() * (PROBE - s + 1));
       const c = coverage(x, y, s);

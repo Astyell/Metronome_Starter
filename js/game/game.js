@@ -27,6 +27,10 @@ export const DEFAULT_SETTINGS = {
   noRepeatPokemon: false,                     // ne jamais proposer deux fois le même Pokémon
   lying: false,                               // mensonge autorisé ?
   generations: GENERATIONS.map((g) => g.n),   // pool de Pokémon
+  mode: "classic",                            // "classic" (voyant / choisisseur) ou "auction" (enchères à l'aveugle)
+  budget: 1500,                               // enchères : argent de départ de chaque joueur (X)
+  minBid: 50,                                 // enchères : mise minimale d'ouverture (Y)
+  minRaise: 50,                               // enchères : surenchère minimale (Z)
   teamSize: 6,
   options: 3,                                 // starters proposés par tour
 };
@@ -45,6 +49,10 @@ export function normalizeSettings(input = {}) {
     noRepeatPokemon: !!s.noRepeatPokemon,
     lying: !!s.lying,
     generations: gens.length ? gens.sort((a, b) => a - b) : [...DEFAULT_SETTINGS.generations],
+    mode: s.mode === "auction" ? "auction" : "classic",
+    budget: clamp(s.budget, 1, 1000000, 1500),
+    minBid: clamp(s.minBid, 1, Math.min(1000000, clamp(s.budget, 1, 1000000, 1500)), 50),
+    minRaise: clamp(s.minRaise, 1, 1000000, 50),
     teamSize: clamp(s.teamSize, 1, 6, 6),
     options: clamp(s.options, 2, 6, 3),
   };
@@ -78,7 +86,7 @@ export class Game {
     this.rng = rng;
     this.maxId = maxId;
     this.settings = normalizeSettings(settings);
-    this.players = [{ name: "Maître de salle", team: [] }, null];
+    this.players = [{ name: "Maître de salle", team: [], money: 0 }, null];
     this.connected = [true, false];
     this.reset();
   }
@@ -95,13 +103,41 @@ export class Game {
     this.needsDraw = false;
     this.drawError = null;
     this.ready = [false, false];
-    for (const p of this.players) if (p) p.team = [];
+    for (const p of this.players) if (p) { p.team = []; p.money = this.settings.budget; }
+  }
+
+  get isAuction() { return this.settings.mode === "auction"; }
+
+  /** Enchères : qui ouvre le tour ? Le joueur « à son tour », sinon l'autre ; null = personne ne peut → fin. */
+  nextOpener() {
+    const nominal = (this.starter + this.round) % 2;
+    for (const p of [nominal, 1 - nominal]) {
+      if (this.players[p].team.length < this.settings.teamSize && this.players[p].money >= this.settings.minBid) return p;
+    }
+    return null;
+  }
+  /** Enchères : ce joueur peut-il miser au moins `amount` ? */
+  canAfford(player, amount) {
+    return this.players[player].team.length < this.settings.teamSize && this.players[player].money >= amount;
+  }
+  #awardAuction() {
+    const a = this.current.auction;
+    const option = this.current.options[a.option];
+    const winner = a.lastBidder;
+    this.players[winner].money -= a.bid;
+    this.players[winner].team.push(option.pokemon);
+    this.used.add(option.pokemon.id);
+    this.current.picked = a.option;
+    this.current.winner = winner;
+    this.current.price = a.bid;
+    this.phase = "reveal";
+    this.ready = [false, false];
   }
 
   get totalRounds() { return this.settings.teamSize * 2; }
   /** Numéros à ne pas retirer. */
   excludedIds() { return this.settings.noRepeatPokemon ? new Set([...this.seen, ...this.used]) : new Set(this.used); }
-  get viewer() { return this.starter === null ? null : (this.starter + this.round) % 2; }
+  get viewer() { return this.starter === null || this.isAuction ? null : (this.starter + this.round) % 2; }
   get chooser() { return this.viewer === null ? null : 1 - this.viewer; }
 
   // --- joueurs ------------------------------------------------------
@@ -109,7 +145,7 @@ export class Game {
     this.players[0].name = cleanName(name, "Maître de salle");
   }
   joinGuest(name) {
-    if (!this.players[1]) this.players[1] = { name: cleanName(name, "Invité"), team: [] };
+    if (!this.players[1]) this.players[1] = { name: cleanName(name, "Invité"), team: [], money: this.settings.budget };
     else if (this.phase === "lobby") this.players[1].name = cleanName(name, "Invité");
     this.connected[1] = true;
   }
@@ -142,6 +178,7 @@ export class Game {
         }
         this.starter = Math.floor(this.rng() * 2); // le premier « voyant » est tiré au sort
         this.round = 0;
+        for (const p of this.players) p.money = this.settings.budget;
         this.phase = "drawing";
         this.needsDraw = true;
         return;
@@ -152,7 +189,41 @@ export class Game {
         this.needsDraw = true;
         return;
 
+      case "bid": {
+        need(this.isAuction && this.phase === "auction", "Pas d'enchère en cours.");
+        const au = this.current.auction;
+        need(player === au.turn, "Ce n'est pas à toi de miser.");
+        const amount = Number(a.amount);
+        need(Number.isInteger(amount), "La mise doit être un nombre entier.");
+        const { minBid, minRaise } = this.settings;
+        if (au.bid === null) {
+          // ouverture : on choisit un starter et on mise dessus
+          need(this.current.options[a.option], "Starter inconnu.");
+          need(amount >= minBid, `Mise minimale : ${minBid}.`);
+          need(amount <= this.players[player].money, "Tu n'as pas assez d'argent.");
+          au.option = a.option;
+        } else {
+          need(amount >= au.bid + minRaise, `Il faut miser au moins ${au.bid + minRaise}.`);
+          need(amount <= this.players[player].money, "Tu n'as pas assez d'argent.");
+        }
+        au.bid = amount;
+        au.lastBidder = player;
+        au.turn = 1 - player;
+        // l'autre ne peut plus surenchérir (argent ou équipe pleine) : le Pokémon est à celui qui vient de miser
+        if (!this.canAfford(au.turn, amount + minRaise)) this.#awardAuction();
+        return;
+      }
+
+      case "pass": {
+        need(this.isAuction && this.phase === "auction", "Pas d'enchère en cours.");
+        const au = this.current.auction;
+        need(player === au.turn && au.bid !== null, "Tu ne peux pas laisser maintenant.");
+        this.#awardAuction();
+        return;
+      }
+
       case "lie": {
+        need(!this.isAuction, "Pas de mensonge dans le mode enchères.");
         need(this.phase === "examine" && player === this.viewer);
         need(this.settings.lying, "Le mensonge n'est pas autorisé dans cette salle.");
         if (a.clear) { this.current.lie = null; return; }
@@ -204,7 +275,8 @@ export class Game {
           this.round++;
           this.current = null;
           this.ready = [false, false];
-          if (this.round >= this.totalRounds) this.phase = "finished";
+          const over = this.isAuction ? this.nextOpener() === null : this.round >= this.totalRounds;
+          if (over) this.phase = "finished";
           else { this.phase = "drawing"; this.needsDraw = true; }
         }
         return;
@@ -240,7 +312,11 @@ export class Game {
       lie: null,
       picked: null,
     };
-    this.phase = "examine";
+    if (this.isAuction) {
+      const opener = this.nextOpener();
+      this.current.auction = { opener, turn: opener, option: null, bid: null, lastBidder: null };
+    }
+    this.phase = this.isAuction ? "auction" : "examine";
     this.needsDraw = false;
     this.drawError = null;
   }
@@ -256,7 +332,9 @@ export class Game {
       starter: this.starter,
       viewer: this.viewer,
       chooser: this.chooser,
-      players: this.players.map((p) => p && { name: p.name, team: p.team }),
+      mode: this.settings.mode,
+      players: this.players.map((p) => p && { name: p.name, team: p.team, money: p.money }),
+      auction: null,
       connected: [...this.connected],
       needsDraw: this.needsDraw,
       drawError: this.drawError,
@@ -267,12 +345,18 @@ export class Game {
       picked: null,
     };
 
-    if (this.current && ["examine", "choose", "reveal"].includes(this.phase)) {
+    if (this.current && ["examine", "auction", "choose", "reveal"].includes(this.phase)) {
       const iAmViewer = player === this.viewer;
-      const full = iAmViewer || this.phase === "reveal"; // le choisisseur n'apprend rien avant la révélation
+      const full = (!this.isAuction && iAmViewer) || this.phase === "reveal"; // le choisisseur n'apprend rien avant la révélation
       v.rules = this.current.rules;
       v.lie = full ? this.current.lie : null;
       v.picked = this.phase === "reveal" ? this.current.picked : null;
+      if (this.isAuction) {
+        const { opener, turn, option, bid, lastBidder } = this.current.auction;
+        v.auction = { opener, turn, option, bid, lastBidder,
+          winner: this.phase === "reveal" ? this.current.winner : null,
+          price: this.phase === "reveal" ? this.current.price : null };
+      }
       if (!(this.phase === "examine" && !iAmViewer)) {
         v.options = this.current.options.map((o, i) => {
           const items = shownItems(o, this.current.lie, i);

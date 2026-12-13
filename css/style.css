@@ -162,3 +162,11 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .clues .play { white-space: nowrap; }
 .clues .v s .play, .clues .v s .crop { opacity: .5; }
 .opt input:disabled + b { opacity: .55; }
+
+/* --- enchères --- */
+.money { margin-left: 8px; font-size: .85rem; color: var(--accent-2); font-weight: 700; white-space: nowrap; }
+.auction-set { display: grid; gap: 6px; margin-top: 8px; }
+.auction-set label { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: .9rem; }
+.auction-set input { width: 7em; padding: 5px 8px; }
+.bid-input { width: 7em; padding: 5px 8px; font: inherit; font-weight: 700; }
+.bid-actions { justify-content: center; align-items: center; }

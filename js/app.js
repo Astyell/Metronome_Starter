@@ -198,7 +198,9 @@ function settingsHtml(s, editable) {
       <h2>Règles de la salle</h2>
       <div class="recap">
         <span>Indices : <b>${esc(rules)}</b>${s.randomClue ? " (un seul tiré au hasard à chaque tour" + (s.noRepeatClue ? ", sans répétition)" : ")") : ""}</span>
-        <span>Mensonge : <b>${s.lying ? "autorisé" : "interdit"}</b></span>
+        ${s.mode === "auction"
+          ? `<span>Mode : <b>enchères</b> (budget ${s.budget} ₽, mise min. ${s.minBid} ₽, surenchère min. +${s.minRaise} ₽)</span>`
+          : `<span>Mensonge : <b>${s.lying ? "autorisé" : "interdit"}</b></span>`}
         <span>Générations : <b>${esc(gens)}</b></span>
         <span>Mêmes Pokémon revus : <b>${s.noRepeatPokemon ? "jamais" : "possible"}</b></span>
       </div>`;
@@ -214,7 +216,21 @@ function settingsHtml(s, editable) {
     <h2>Règles de la salle</h2>
     <div class="settings">
       <div>
-        <h3>Indices montrés à celui qui choisit</h3>
+        <h3>Mode de jeu</h3>
+        <div class="opts">
+          <label class="opt"><input type="radio" name="mode" data-set="mode" value="classic" ${s.mode === "classic" ? "checked" : ""}>
+            <b>Classique</b><span></span><small>Un joueur voit les vrais starters, l'autre choisit à l'aveugle d'après les indices (mensonge possible).</small></label>
+          <label class="opt"><input type="radio" name="mode" data-set="mode" value="auction" ${s.mode === "auction" ? "checked" : ""}>
+            <b>Enchères</b><span></span><small>Personne ne voit les starters : seulement les indices. On mise des Pokédollars pour remporter le starter convoité.</small></label>
+        </div>
+        ${s.mode === "auction" ? `<div class="auction-set">
+          <label>Argent de départ <input type="number" data-set="budget" min="1" step="50" value="${s.budget}"></label>
+          <label>Mise minimale <input type="number" data-set="minBid" min="1" step="10" value="${s.minBid}"></label>
+          <label>Surenchère minimale <input type="number" data-set="minRaise" min="1" step="10" value="${s.minRaise}"></label>
+        </div>` : ""}
+      </div>
+      <div>
+        <h3>Indices montrés ${s.mode === "auction" ? "aux deux joueurs" : "à celui qui choisit"}</h3>
         <div class="opts">${ruleOpts}</div>
         <div class="opts" style="margin-top:8px">
           <label class="opt"><input type="checkbox" data-set="random" ${s.randomClue ? "checked" : ""}>
@@ -223,13 +239,13 @@ function settingsHtml(s, editable) {
             <b>Ne pas retomber sur la même règle</b><span></span><small>En mode aléatoire : toutes les règles cochées passent avant qu'une revienne.</small></label>
         </div>
       </div>
-      <div>
+      ${s.mode === "auction" ? "" : `<div>
         <h3>Mensonge</h3>
         <div class="opts">
           <label class="opt"><input type="checkbox" data-set="lying" ${s.lying ? "checked" : ""}>
             <b>Autoriser le mensonge</b><span></span><small>Celui qui voit les vrais starters peut modifier UNE donnée avant de les montrer à l'autre.</small></label>
         </div>
-      </div>
+      </div>`}
       <div>
         <h3>Générations de Pokémon</h3>
         <div class="gens">${gens}</div>
@@ -243,12 +259,16 @@ function settingsHtml(s, editable) {
 
 function readSettings() {
   const checked = (sel) => [...app.querySelectorAll(`${sel}:checked`)];
+  const num = (k) => Number(app.querySelector(`[data-set="${k}"]`)?.value);
+  const mode = checked('[data-set="mode"]')[0]?.value ?? "classic";
   return {
+    mode,
+    ...(mode === "auction" && app.querySelector('[data-set="budget"]') ? { budget: num("budget"), minBid: num("minBid"), minRaise: num("minRaise") } : {}),
     clueRules: checked('[data-set="rule"]').map((e) => e.value),
     randomClue: checked('[data-set="random"]').length > 0,
     noRepeatClue: checked('[data-set="noRepeatClue"]').length > 0,
     noRepeatPokemon: checked('[data-set="noRepeatPokemon"]').length > 0,
-    lying: checked('[data-set="lying"]').length > 0,
+    ...(app.querySelector('[data-set="lying"]') ? { lying: checked('[data-set="lying"]').length > 0 } : {}),
     generations: checked('[data-set="gen"]').map((e) => Number(e.value)),
   };
 }
@@ -258,25 +278,26 @@ function gameHtml(v) {
   const me = v.me;
   let role = "";
   if (v.phase === "finished") role = "Partie terminée";
+  else if (v.mode === "auction") role = "Enchères à l'aveugle";
   else if (v.viewer === me) role = "Tu vois les vrais starters";
   else role = "Tu choisis à l'aveugle";
 
   const first =
-    v.round === 0 && ["drawing", "examine", "choose"].includes(v.phase)
-      ? `<p class="hint" style="margin:0">Tirage au sort : <b>${esc(playerName(v, v.starter))}</b> voit les starters en premier.</p>`
+    v.round === 0 && ["drawing", "examine", "choose", "auction"].includes(v.phase)
+      ? `<p class="hint" style="margin:0">Tirage au sort : <b>${esc(playerName(v, v.starter))}</b> ${v.mode === "auction" ? "ouvre les enchères en premier" : "voit les starters en premier"}.</p>`
       : "";
 
   const s = v.settings;
   const recap = `<div class="recap">
       <span>Indices : <b>${esc(s.clueRules.map((id) => RULE_MAP[id].name).join(", "))}</b>${s.randomClue ? " (1 au hasard)" : ""}</span>
-      <span>Mensonge : <b>${s.lying ? "autorisé" : "interdit"}</b></span>
+      ${s.mode === "auction" ? `<span>Enchères : mise min. <b>${s.minBid} ₽</b>, surenchère min. <b>+${s.minRaise} ₽</b></span>` : `<span>Mensonge : <b>${s.lying ? "autorisé" : "interdit"}</b></span>`}
       ${s.noRepeatPokemon ? "<span>Pas de Pokémon en double</span>" : ""}
     </div>`;
 
   const status =
     v.phase === "finished"
       ? ""
-      : `<div class="status"><div class="round">Tour <b>${v.round + 1}</b> / ${v.totalRounds}</div><div class="role">${role}</div></div>${first}${recap}`;
+      : `<div class="status"><div class="round">Tour <b>${v.round + 1}</b>${v.mode === "auction" ? "" : ` / ${v.totalRounds}`}</div><div class="role">${role}</div></div>${first}${recap}`;
 
   return `${status}
     <div class="teams">${trayHtml(v, 0)}${trayHtml(v, 1)}</div>
@@ -292,7 +313,7 @@ function trayHtml(v, i) {
       : `<div class="tslot"><span>?</span></div>`;
   }).join("");
   return `<div class="tray ${i === v.me ? "me" : ""}">
-    <h3>${esc(playerName(v, i))}${i === v.me ? " (toi)" : ""} <small>${team.length}/${v.settings.teamSize}</small></h3>
+    <h3>${esc(playerName(v, i))}${i === v.me ? " (toi)" : ""} <small>${team.length}/${v.settings.teamSize}</small>${v.mode === "auction" ? ` <span class="money" title="Pokédollars restants">💰 ${v.players[i]?.money ?? 0} ₽</span>` : ""}</h3>
     <div class="tslots" style="grid-template-columns:repeat(${v.settings.teamSize},1fr)">${slots}</div>
   </div>`;
 }
@@ -309,6 +330,9 @@ function panelHtml(v) {
           ? `<p><b>Tirage impossible :</b> ${esc(v.drawError)}</p>${me === 0 ? `<button class="btn primary" data-act="retry">Réessayer</button>` : `<p class="hint">Le maître de salle peut relancer le tirage.</p>`}`
           : `<div class="spinner"></div><p>Tirage des starters…</p>`}
       </div>`;
+
+    case "auction":
+      return auctionPanelHtml(v);
 
     case "examine":
       if (v.viewer === me) {
@@ -337,6 +361,7 @@ function panelHtml(v) {
       </div>`;
 
     case "reveal": {
+      if (v.mode === "auction") return auctionRevealHtml(v);
       const picked = v.options[v.picked].pokemon;
       const lie = v.lie;
       let note = "";
@@ -374,6 +399,48 @@ function panelHtml(v) {
       </div>`;
   }
   return "";
+}
+
+// ---------- enchères ----------
+function auctionPanelHtml(v) {
+  const me = v.me, other = 1 - me, au = v.auction, s = v.settings;
+  const myMoney = v.players[me].money;
+  const rulesText = v.rules.map((id) => RULE_MAP[id].name).join(", ");
+  const input = (min, value) =>
+    `<input id="bid-input" class="bid-input" type="number" min="${min}" max="${myMoney}" step="1" value="${Math.min(value, myMoney)}" aria-label="Mise en Pokédollars"> ₽`;
+
+  let intro;
+  if (au.bid === null) {
+    intro = au.turn === me
+      ? `<p class="intro">À toi d'ouvrir : choisis un starter d'après les indices (<b>${esc(rulesText)}</b>) et mise dessus (minimum <b>${s.minBid} ₽</b>, tu as <b>${myMoney} ₽</b>).
+         <span class="bid-open">${input(s.minBid, s.minBid)}</span></p>`
+      : `<p class="intro"><b>${esc(playerName(v, au.turn))}</b> choisit un starter et ouvre les enchères… Indices : <b>${esc(rulesText)}</b>.</p>`;
+  } else {
+    const minNext = au.bid + s.minRaise;
+    const chosen = `le starter <b>${LETTERS[au.option]}</b>`;
+    intro = au.turn === me
+      ? `<p class="intro"><b>${esc(playerName(v, other))}</b> mise <b>${au.bid} ₽</b> sur ${chosen}. Tu peux surenchérir (minimum <b>${minNext} ₽</b>, tu as <b>${myMoney} ₽</b>) ou le lui laisser.</p>
+         <div class="actions bid-actions">${input(minNext, minNext)}
+           <button class="btn primary" data-act="bid">Surenchérir</button>
+           <button class="btn" data-act="pass">Laisser à ${esc(playerName(v, other))} (${au.bid} ₽)</button></div>`
+      : `<p class="intro">Tu as misé <b>${au.bid} ₽</b> sur ${chosen}. <b>${esc(playerName(v, other))}</b> réfléchit : il peut surenchérir ou te le laisser…</p>`;
+  }
+  return `<div class="panel">${intro}${cardsHtml(v, "auction")}</div>`;
+}
+
+function auctionRevealHtml(v) {
+  const me = v.me, other = 1 - me, au = v.auction;
+  const picked = v.options[v.picked].pokemon;
+  // dernier tour : plus personne ne pourra ouvrir (équipe pleine ou plus assez d'argent)
+  const last = !v.players.some((p) => p.team.length < v.settings.teamSize && p.money >= v.settings.minBid);
+  const waiting = v.ready[me];
+  return `<div class="panel">
+    <p class="verdict"><b>${esc(playerName(v, au.winner))}</b> remporte <b>${esc(displayName(picked))}</b> pour <b>${au.price} ₽</b> !</p>
+    ${cardsHtml(v, "reveal")}
+    <div class="actions"><button class="btn primary" data-act="ready" ${waiting ? "disabled" : ""}>${
+      waiting ? `En attente de ${esc(playerName(v, other))}…` : last ? "Voir les équipes" : "Tour suivant"
+    }</button></div>
+  </div>`;
 }
 
 // ---------- cartes de starters ----------
@@ -422,8 +489,12 @@ function cardHtml(v, i, mode) {
     })
     .join("");
 
-  const pick = mode === "pick" ? `<button class="btn primary" data-act="pick" data-i="${i}">Choisir ce starter</button>` : "";
-  const cls = `poke-card${picked ? " picked" : ""}${mode === "reveal" && v.picked !== null && !picked ? " dim" : ""}`;
+  const au = v.auction;
+  const canOpen = mode === "auction" && au && au.bid === null && au.turn === v.me;
+  const chosenByAuction = mode === "auction" && au && au.option === i;
+  const open = canOpen ? `<button class="btn primary" data-act="bid-open" data-i="${i}">Miser sur ce starter</button>` : "";
+  const pick = open || (mode === "pick" ? `<button class="btn primary" data-act="pick" data-i="${i}">Choisir ce starter</button>` : "");
+  const cls = `poke-card${picked || chosenByAuction ? " picked" : ""}${mode === "reveal" && v.picked !== null && !picked ? " dim" : ""}`;
   return `<div class="${cls}"><span class="badge">${LETTERS[i]}</span>${head}<ul class="clues">${rows}</ul>${pick}</div>`;
 }
 
@@ -598,6 +669,10 @@ app.addEventListener("click", async (e) => {
     case "copy-team": return copy(showdownTeam(v.players[v.me]?.team ?? []), "Équipe copiée (format Showdown).");
     case "copy-both": return copy(showdownBoth(v.players), "Équipes copiées (format Showdown).");
     case "play": return playCry(el.dataset.src);
+    case "bid-open":
+      return send({ type: "bid", option: Number(el.dataset.i), amount: document.getElementById("bid-input")?.value });
+    case "bid": return send({ type: "bid", amount: document.getElementById("bid-input")?.value });
+    case "pass": return send({ type: "pass" });
   }
 });
 
@@ -618,6 +693,7 @@ app.addEventListener("input", (e) => {
 app.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   if (e.target.id === "f-code") joinRoom();
+  else if (e.target.id === "bid-input") app.querySelector('[data-act="bid"]')?.click();
   else if (e.target.id === "lie-input") app.querySelector('[data-act="lie-apply"]')?.click();
 });
 
